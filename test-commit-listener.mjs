@@ -324,7 +324,7 @@ const pickRoute = ctx.routes.find((entry) => entry.path === '/api/commit-listene
 assert.ok(pickRoute, 'pick fetch route registered')
 
 result = await invoke('')
-assert.equal(result.kind, 'error', 'bare invocation asks instead of silently starting')
+assert.equal(result.kind, 'success', 'bare invocation asks instead of silently starting')
 assert.match(result.text, /Multiple worktrees/)
 assert.match(result.text, /Available worktrees \(--worktree=<name\|path>\):/)
 
@@ -336,11 +336,13 @@ assert.ok(pickData.pending.worktrees.every((wt) => wt.name === 'repo' || wt.name
 assert.equal(pickData.pending.worktrees.find((wt) => wt.name === 'repo').session, true, 'session worktree flagged')
 assert.equal(pickData.pending.worktrees.find((wt) => wt.name === 'feat-x').session, false)
 assert.equal(pickData.listening, null, 'listening is null before anything started')
+const pickedWorktree = pickData.pending.worktrees.find((wt) => wt.name === 'feat-x')
 
 pickResponse = await pickRoute.fetch(
   new Request('http://localhost/api/commit-listener/pick?session=test-session', {
     method: 'POST',
-    body: JSON.stringify({ target: 'feat-x' }),
+    // The browser sends the exact path, not the (possibly ambiguous) basename.
+    body: JSON.stringify({ target: pickedWorktree.path }),
   }),
 )
 assert.equal(pickResponse.status, 200)
@@ -355,7 +357,7 @@ assert.equal(pickData.pending, null, 'no pending state left after the pick')
 // the same poll carries the live listener state for the composer chip
 assert.ok(pickData.listening, 'listening rides the pick poll once a listener runs')
 assert.equal(pickData.listening.mode, 'worktree')
-assert.equal(pickData.listening.target, 'feat-x')
+assert.equal(pickData.listening.target, pickedWorktree.path)
 assert.equal(pickData.listening.prompt, DEFAULT_PROMPT, 'pick-started listener kept the parked prompt')
 assert.equal(pickData.listening.entries.length, 1)
 assert.equal(pickData.listening.entries[0].name, 'feat-x')
@@ -448,7 +450,7 @@ assert.equal(agent.followups.length, 8, 'discovery neither replaced nor widened 
 
 // --- dismiss: the × clears a pending pick without starting anything ----------
 result = await invoke('')
-assert.equal(result.kind, 'error')
+assert.equal(result.kind, 'success')
 pickResponse = await pickRoute.fetch(new Request('http://localhost/api/commit-listener/pick?session=test-session'))
 assert.notEqual((await pickResponse.json()).pending, null, 'pending state exists while deciding')
 
@@ -465,7 +467,7 @@ assert.equal((await pickResponse.json()).text, 'Selection dismissed; nothing sta
 
 // 'off' clears a pending pick too
 result = await invoke('')
-assert.equal(result.kind, 'error')
+assert.equal(result.kind, 'success')
 result = await invoke('off')
 assert.equal(result.kind, 'success')
 pickResponse = await pickRoute.fetch(new Request('http://localhost/api/commit-listener/pick?session=test-session'))
@@ -858,6 +860,55 @@ assert.equal((await sessionResponse.json()).worktrees.length, 2)
     healAgent.followups.every((message) => !message.content[0].text.includes('Listening stopped')),
     'no stop notification ever arrives for a transient failure',
   )
+}
+
+// --- a session loaded after the plugin still starts from a pick ---------------
+{
+  const lateCtx = mockContext()
+  apply(lateCtx)
+  const lateCommand = lateCtx.registered[0]
+  const lateAgent = mockAgent(repo, 'late-session')
+  // No agent/created dispatch: simulates a plugin loaded after the session
+  // existed (a file/HMR reload), where the route agents map never saw it.
+  result = await lateCommand.handler({ agent: lateAgent, rawInput: '' })
+  assert.equal(result.kind, 'success', 'bare invocation with a picker is informational')
+  assert.match(result.text, /Multiple worktrees/)
+
+  const latePick = lateCtx.routes.find((entry) => entry.path === '/api/commit-listener/pick')
+  const lateWorktrees = lateCtx.routes.find((entry) => entry.path === '/api/commit-listener/worktrees')
+  let lateResponse = await latePick.fetch(
+    new Request('http://localhost/api/commit-listener/pick?session=late-session'),
+  )
+  let lateData = await lateResponse.json()
+  assert.equal(lateData.pending.worktrees.length, 2, 'pending pick is offered to a late-loaded session')
+  assert.equal(
+    (await lateWorktrees.fetch(new Request('http://localhost/api/commit-listener/worktrees?session=late-session'))).status,
+    200,
+    'the pending pick resolves the worktree menu without an agent/created record',
+  )
+
+  const lateTarget = lateData.pending.worktrees.find((wt) => wt.name === 'feat-x').path
+  lateResponse = await latePick.fetch(
+    new Request('http://localhost/api/commit-listener/pick?session=late-session', {
+      method: 'POST',
+      body: JSON.stringify({ target: lateTarget }),
+    }),
+  )
+  const lateStart = await lateResponse.json()
+  assert.equal(lateStart.kind, 'success', 'the stored agent starts the listener from a pick')
+  lateResponse = await latePick.fetch(
+    new Request('http://localhost/api/commit-listener/pick?session=late-session'),
+  )
+  lateData = await lateResponse.json()
+  assert.equal(lateData.listening.entries[0].name, 'feat-x', 'late-loaded session is listening on the picked worktree')
+
+  lateResponse = await latePick.fetch(
+    new Request('http://localhost/api/commit-listener/pick?session=late-session', {
+      method: 'POST',
+      body: JSON.stringify({ target: '__stop__' }),
+    }),
+  )
+  assert.equal((await lateResponse.json()).kind, 'success', 'the chip can still stop the late-loaded listener')
 }
 
 rmSync(root, { recursive: true, force: true })
