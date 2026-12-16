@@ -74,13 +74,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // --- hintFor: ghost hint carries real worktree names --------------------------
 {
-  const GENERIC = '[--all | --worktree[=<name|path>]] <prompt> | --set-prompt <text> | --set-picker=on|off | --status | off'
+  const GENERIC = '[--all | --worktree[=<name|path>]] <prompt> | --set-prompt <text> | --set-picker=on|off | --set-display=compact|wrap | --status | off'
   assert.ok(GENERIC.length <= 150, 'generic hint stays within the composer budget')
   assert.ok(GENERIC.includes('--status'), 'generic hint mentions --status')
   assert.equal(hintFor(['repo']), GENERIC, 'single worktree keeps the generic hint')
   assert.equal(
     hintFor(['repo', 'feat-x']),
-    '[--all | --worktree=<repo|feat-x>] <prompt> | --set-prompt <text> | --set-picker=on|off | --status | off',
+    '[--all | --worktree=<repo|feat-x>] <prompt> | --set-prompt <text> | --set-picker=on|off | --set-display=compact|wrap | --status | off',
   )
   assert.ok(!hintFor(['has space', 'b', 'c']).includes('has space'), 'space-containing names are skipped')
   const long = hintFor(Array.from({ length: 8 }, (_, i) => `worktree-number-${i}-with-a-long-name`))
@@ -239,12 +239,16 @@ result = await invoke('--config')
 assert.equal(result.kind, 'success')
 assert.match(result.text, /picker: on/)
 assert.match(result.text, /built-in analysis prompt/)
+assert.match(result.text, /picker labels: compact/, 'default display mode is compact middle-ellipsis')
 result = await invoke('--set-prompt Focus on security')
 assert.equal(result.kind, 'error', 'mock context has no config editor service')
 assert.match(result.text, /cannot be saved/i)
 result = await invoke('--set-picker=maybe')
 assert.equal(result.kind, 'error')
 assert.match(result.text, /accepts "on" or "off"/)
+result = await invoke('--set-display=maybe')
+assert.equal(result.kind, 'error')
+assert.match(result.text, /accepts "compact" or "wrap"/)
 
 // --- --status with nothing active: idle report + settings ----------------------
 result = await invoke('--status')
@@ -282,6 +286,8 @@ assert.match(result.text, /built-in analysis prompt/)
   await run('--set-prompt')
   await run('--set-picker=off')
   await run('--set-picker=on')
+  await run('--set-display=wrap')
+  await run('--set-display=compact')
 
   const prompts = saved.map((config) => config.prompt)
   assert.deepEqual(
@@ -298,11 +304,25 @@ assert.match(result.text, /built-in analysis prompt/)
   assert.equal(prompts[5], undefined, 'bare --set-prompt clears the default')
   assert.deepEqual(saved[6].picker, false, '--set-picker=off stored')
   assert.deepEqual(saved[7].picker, true, '--set-picker=on stored')
+  assert.equal(saved[8].display, 'wrap', '--set-display=wrap stored')
+  assert.equal(saved[9].display, 'compact', '--set-display=compact stored')
 
   const savedResult = await run('--set-prompt="Review each commit."')
   assert.equal(savedResult.kind, 'success')
   assert.match(savedResult.text, /Settings saved/)
   assert.match(savedResult.text, /"Review each commit\."/)
+}
+
+// configured display mode: wrap is readable back from plugin config
+{
+  const wrapCtx = mockContext()
+  apply(wrapCtx, { display: 'wrap' })
+  const wrapResult = await wrapCtx.registered[0].handler({ agent: mockAgent(repo), rawInput: '--config' })
+  assert.equal(wrapResult.kind, 'success')
+  assert.match(wrapResult.text, /picker labels: wrap/, 'display: wrap survives config sanitization')
+  const wrapPick = wrapCtx.routes.find((entry) => entry.path === '/api/commit-listener/pick')
+  const wrapPickData = await (await wrapPick.fetch(new Request('http://localhost/api/commit-listener/pick?session=any'))).json()
+  assert.equal(wrapPickData.display, 'wrap', 'the pick poll exposes the configured display mode to the browser half')
 }
 
 // --- worktrees: linked worktree joins the repo -------------------------------
@@ -336,6 +356,7 @@ assert.ok(pickData.pending.worktrees.every((wt) => wt.name === 'repo' || wt.name
 assert.equal(pickData.pending.worktrees.find((wt) => wt.name === 'repo').session, true, 'session worktree flagged')
 assert.equal(pickData.pending.worktrees.find((wt) => wt.name === 'feat-x').session, false)
 assert.equal(pickData.listening, null, 'listening is null before anything started')
+assert.equal(pickData.display, 'compact', 'the pick poll carries the configured label display mode')
 const pickedWorktree = pickData.pending.worktrees.find((wt) => wt.name === 'feat-x')
 
 pickResponse = await pickRoute.fetch(
@@ -663,16 +684,17 @@ assert.equal((await sessionResponse.json()).worktrees.length, 2)
   // The selector fills the available width via a responsive grid and scrolls
   // vertically within a viewport-bounded max-height; its buttons are real
   // buttons (never submit targets) and send the unambiguous worktree path.
-  const findButtons = (node, out = []) => {
+  const findButtonNodes = (node, out = []) => {
     if (Array.isArray(node)) {
-      for (const child of node) findButtons(child, out)
+      for (const child of node) findButtonNodes(child, out)
     } else if (node && typeof node === 'object' && Array.isArray(node.args)) {
-      if (node.args[0] === 'button') out.push(node.args[1])
-      for (const child of node.args.slice(2)) findButtons(child, out)
+      if (node.args[0] === 'button') out.push(node)
+      for (const child of node.args.slice(2)) findButtonNodes(child, out)
     }
     return out
   }
-  const pendingButtons = findButtons(rendered)
+  const pendingButtonNodes = findButtonNodes(rendered)
+  const pendingButtons = pendingButtonNodes.map((node) => node.args[1])
   assert.ok(pendingButtons.length >= 3, 'picker renders its close, worktree, and all buttons')
   assert.ok(pendingButtons.every((button) => button.type === 'button'), 'every picker control is type=button')
   const worktreeButton = pendingButtons.find((button) => String(button.className).includes('dsh-clp-wt'))
@@ -681,6 +703,34 @@ assert.equal((await sessionResponse.json()).worktrees.length, 2)
   assert.match(rendered.args[2].args[2], /display:grid/, 'selector uses a responsive grid')
   assert.match(rendered.args[2].args[2], /grid-template-columns:repeat\(auto-fill/, 'columns follow the available width')
   assert.match(rendered.args[2].args[2], /max-height:min\(45vh,320px\)/, 'selector height is capped and scrolls')
+
+  // Compact labels keep the distinguishing tail (middle ellipsis) instead of
+  // wrapping a long shared prefix; wrap mode shows the full name; the hover
+  // title always carries the full branch and path.
+  const textOf = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (node && Array.isArray(node.args)) return node.args.slice(2).map(textOf).join('')
+    return ''
+  }
+  const longEntry = {
+    name: 'feat-cierre-consulta-ux-simplification',
+    branch: 'feat/cierre-consulta-ux-simplification',
+    head: 'a1b2c3d',
+    path: '/repo/.worktrees/feat-cierre-consulta-ux-simplification',
+    session: false,
+  }
+  rendered = renderWith([{ prompt: '', worktrees: [longEntry] }, null, null, false, 'compact'])
+  let longButtonNode = findButtonNodes(rendered).find((node) => String(node.args[1].className).includes('dsh-clp-wt'))
+  assert.ok(longButtonNode, 'compact worktree button rendered')
+  assert.match(textOf(longButtonNode), /…/, 'compact label middle-ellipsizes a long name')
+  assert.ok(textOf(longButtonNode).includes('simplification'), 'compact label keeps the distinguishing tail')
+  assert.equal(longButtonNode.args[1].title, `${longEntry.branch} · ${longEntry.path}`, 'hover title carries the full path')
+  rendered = renderWith([{ prompt: '', worktrees: [longEntry] }, null, null, false, 'wrap'])
+  longButtonNode = findButtonNodes(rendered).find((node) => String(node.args[1].className).includes('dsh-clp-wt'))
+  assert.ok(textOf(longButtonNode).includes(longEntry.name), 'wrap mode renders the full worktree name')
+  assert.ok(!textOf(longButtonNode).includes('…'), 'wrap mode leaves ellipsizing to CSS wrapping')
+  assert.match(rendered.args[2].args[2], /\.dsh-clp-row\.dsh-clp-wrap \.dsh-clp-name/, 'wrap rule exists for names')
 
   // listening only: chip carries the human label, panel body skipped
   rendered = renderWith([null, { mode: 'worktree', target: '/x/feat-x', entries: [entry] }, null, false])
