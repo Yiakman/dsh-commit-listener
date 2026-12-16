@@ -56,6 +56,8 @@ The patch layer hot-reloads on long-lived surfaces (`patchReload: "live"`); othe
 /commit-listen --set-prompt="Focus on risks"  # …quoted values work too (one pair is stripped)
 /commit-listen --set-prompt                   # clear it back to the built-in prompt
 /commit-listen --set-picker=off               # deactivate the picker (2.a): watch session worktree
+/commit-listen --set-display=compact          # picker labels: middle-ellipsis, keep the distinguishing tail (default)
+/commit-listen --set-display=wrap             # picker labels: show the full name and let it wrap
 /commit-listen --config                       # show current settings
 /commit-listen --status                       # what is listening (or pending) + settings, zero tokens
 /commit-listen off                            # stop watching
@@ -83,10 +85,20 @@ The patch layer hot-reloads on long-lived surfaces (`patchReload: "live"`); othe
   watchable (non-bare, with commits) worktree and no scope flag is given, the
   command does not start anything — the browser half renders one full-width
   panel above the composer (`conversation.input.dock`) with a button per
-  worktree (the session's tagged) plus an **All worktrees** button. A click
-  POSTs to the host's pick route and starts the listener with the invocation's
-  prompt; **×** dismisses. On the TUI (or wherever the panel cannot load) the
-  command result carries the plain discovery listing instead.
+  worktree (the session's tagged) plus an **All worktrees** button. The button
+  grid fills the available width, wraps into as many columns as fit, and
+  scrolls inside a viewport-bounded height so large worktree sets stay readable
+  without burying the composer. Labels default to **compact**: long names and
+  branches are middle-ellipsized (`feat-cierre-…-simplification`) so worktrees
+  that share a long prefix still show their distinguishing tail; hovering any
+  tile shows the full branch and path. `--set-display=wrap` switches labels to
+  wrapped full names. A click POSTs the worktree's exact path (not a
+  possibly ambiguous basename) to the host's pick route and starts the listener
+  with the invocation's prompt; the pending pick carries the live agent, so a
+  session created before this plugin instance loaded still starts reliably.
+  **×** dismisses. The multi-worktree command result is informational
+  (`kind: 'success'`, not the red error treatment); on the TUI (or wherever the
+  panel cannot load) it carries the plain discovery listing instead.
 - **Status query (`--status`)**: a UI-only, zero-token report of this session's
   state: the mode (and target) in force, one line per watched worktree
   (branch, name, short baseline HEAD — with an arrow once heads moved past the
@@ -101,9 +113,11 @@ The patch layer hot-reloads on long-lived surfaces (`patchReload: "live"`); othe
 - **Settings (2.a/2.b)**: `--set-prompt <text>` stores a global default
   instruction (inline text at invocation still wins over it, and it wins over
   the built-in prompt); `--set-picker=off` deactivates the picker so a bare run
-  watches the session worktree without asking. Both persist in the plugin's own
-  config through the profile config editor (survives restarts, editable in the
-  patch yml as `config: { prompt: …, picker: … }`). Saving reloads the plugin's
+  watches the session worktree without asking; `--set-display=compact|wrap`
+  chooses how picker labels fit (middle-ellipsis preserving the tail, or
+  wrapping the full name; hover always shows the full path). All persist in the
+  plugin's own config through the profile config editor (survives restarts,
+  editable in the patch yml as `config: { prompt: …, picker: …, display: … }`). Saving reloads the plugin's
   fiber — active listeners now **re-arm automatically** from their last seen
   commits (nothing missed, nothing reported twice; `/commit-listen --status`
   confirms). Exceptions: a true *file* change re-imports the plugin module and
