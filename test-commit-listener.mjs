@@ -659,6 +659,29 @@ assert.equal((await sessionResponse.json()).worktrees.length, 2)
   // pending, listening, status, busy — chip label must not read listening.mode
   let rendered = renderWith([{ prompt: '', worktrees: [{ ...entry, path: '/repo', session: true }] }, null, null, false])
   assert.ok(Array.isArray(rendered.args) && rendered.args[0] === 'div', 'pending pick without a listener renders fine')
+
+  // The selector fills the available width via a responsive grid and scrolls
+  // vertically within a viewport-bounded max-height; its buttons are real
+  // buttons (never submit targets) and send the unambiguous worktree path.
+  const findButtons = (node, out = []) => {
+    if (Array.isArray(node)) {
+      for (const child of node) findButtons(child, out)
+    } else if (node && typeof node === 'object' && Array.isArray(node.args)) {
+      if (node.args[0] === 'button') out.push(node.args[1])
+      for (const child of node.args.slice(2)) findButtons(child, out)
+    }
+    return out
+  }
+  const pendingButtons = findButtons(rendered)
+  assert.ok(pendingButtons.length >= 3, 'picker renders its close, worktree, and all buttons')
+  assert.ok(pendingButtons.every((button) => button.type === 'button'), 'every picker control is type=button')
+  const worktreeButton = pendingButtons.find((button) => String(button.className).includes('dsh-clp-wt'))
+  assert.ok(worktreeButton, 'worktree button rendered')
+  assert.match(String(worktreeButton.onClick), /wt\.path/, 'a pick posts the exact worktree path')
+  assert.match(rendered.args[2].args[2], /display:grid/, 'selector uses a responsive grid')
+  assert.match(rendered.args[2].args[2], /grid-template-columns:repeat\(auto-fill/, 'columns follow the available width')
+  assert.match(rendered.args[2].args[2], /max-height:min\(45vh,320px\)/, 'selector height is capped and scrolls')
+
   // listening only: chip carries the human label, panel body skipped
   rendered = renderWith([null, { mode: 'worktree', target: '/x/feat-x', entries: [entry] }, null, false])
   assert.equal(rendered.args[3].args[0], 'div', 'chip renders while listening without a pending pick')

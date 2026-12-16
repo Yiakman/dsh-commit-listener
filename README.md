@@ -83,10 +83,16 @@ The patch layer hot-reloads on long-lived surfaces (`patchReload: "live"`); othe
   watchable (non-bare, with commits) worktree and no scope flag is given, the
   command does not start anything — the browser half renders one full-width
   panel above the composer (`conversation.input.dock`) with a button per
-  worktree (the session's tagged) plus an **All worktrees** button. A click
-  POSTs to the host's pick route and starts the listener with the invocation's
-  prompt; **×** dismisses. On the TUI (or wherever the panel cannot load) the
-  command result carries the plain discovery listing instead.
+  worktree (the session's tagged) plus an **All worktrees** button. The button
+  grid fills the available width, wraps into as many columns as fit, and
+  scrolls inside a viewport-bounded height so large worktree sets stay readable
+  without burying the composer. A click POSTs the worktree's exact path (not a
+  possibly ambiguous basename) to the host's pick route and starts the listener
+  with the invocation's prompt; the pending pick carries the live agent, so a
+  session created before this plugin instance loaded still starts reliably.
+  **×** dismisses. The multi-worktree command result is informational
+  (`kind: 'success'`, not the red error treatment); on the TUI (or wherever the
+  panel cannot load) it carries the plain discovery listing instead.
 - **Status query (`--status`)**: a UI-only, zero-token report of this session's
   state: the mode (and target) in force, one line per watched worktree
   (branch, name, short baseline HEAD — with an arrow once heads moved past the
